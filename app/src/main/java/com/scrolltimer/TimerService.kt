@@ -79,6 +79,7 @@ class TimerService : Service() {
     private var accumulatedMs = 0L        // finished sessions in tracked apps today
     private var foregroundPkg: String? = null
     private var foregroundSince = 0L
+    private var foregroundActivity: String? = null   // class of the activity currently resumed
     private var ticking = false
 
     private val tick = object : Runnable {
@@ -191,9 +192,13 @@ class TimerService : Service() {
                     foregroundPkg = e.packageName
                     foregroundSince = t
                 }
+                foregroundActivity = e.className
             }
             UsageEvents.Event.ACTIVITY_PAUSED, 23 /* ACTIVITY_STOPPED */ -> {
-                if (e.packageName == foregroundPkg) endSession(t)
+                // Only the activity that is on screen right now ends the session. Moving between
+                // screens inside an app sends "old PAUSED, new RESUMED, old STOPPED"; that late
+                // STOPPED is for a screen that's no longer shown and must not end the session.
+                if (e.packageName == foregroundPkg && e.className == foregroundActivity) endSession(t)
             }
             16 /* SCREEN_NON_INTERACTIVE */, 18 /* KEYGUARD_SHOWN */, 26 /* DEVICE_SHUTDOWN */ ->
                 endSession(t)
@@ -207,6 +212,7 @@ class TimerService : Service() {
             accumulatedMs += (t - maxOf(foregroundSince, dayStart)).coerceAtLeast(0)
         }
         foregroundPkg = null
+        foregroundActivity = null
     }
 
     private fun newDay(today: Long) {
@@ -227,6 +233,7 @@ class TimerService : Service() {
         dayStart = today
         accumulatedMs = 0
         foregroundPkg = null
+        foregroundActivity = null
         lastEventTime = today - 1
         handledAtLast = 0
     }
