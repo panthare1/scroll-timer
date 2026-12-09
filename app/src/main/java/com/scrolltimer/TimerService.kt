@@ -17,7 +17,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -252,12 +251,13 @@ class TimerService : Service() {
         val view = overlay ?: createOverlay() ?: return
         val minutes = totalMs / 60_000
         view.text = "⏱ ${format(totalMs)} today"
+        // The background is transparent, so the warning colour is the text colour.
         val color = when {
-            minutes >= ALARM_MINUTES -> Color.argb(230, 211, 47, 47)
-            minutes >= WARN_MINUTES -> Color.argb(230, 239, 108, 0)
-            else -> Color.argb(200, 20, 20, 20)
+            minutes >= ALARM_MINUTES -> Color.rgb(255, 82, 82)
+            minutes >= WARN_MINUTES -> Color.rgb(255, 152, 0)
+            else -> Color.WHITE
         }
-        (view.background as GradientDrawable).setColor(color)
+        view.setTextColor(color)
         view.visibility = View.VISIBLE
     }
 
@@ -303,8 +303,10 @@ class TimerService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
-            background = GradientDrawable().apply { cornerRadius = 50 * dp }
-            elevation = 6 * dp
+            // No background at all: only the text floats over the app. A dark glow around
+            // the letters keeps them readable on light videos and photos too.
+            setBackgroundColor(Color.TRANSPARENT)
+            setShadowLayer(4 * dp, 0f, 0f, Color.BLACK)
         }
 
         val params = WindowManager.LayoutParams(

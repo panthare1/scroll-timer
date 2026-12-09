@@ -45,11 +45,11 @@ The app is small: three Kotlin files, no extra libraries and no internet access.
 
 | Feature | What you see | How it works, in short |
 |---|---|---|
-| **Floating timer** | A rounded pill like `⏱ 12:34 today` floats on top of TikTok or Instagram. | The app is allowed to draw over other apps (the same permission chat bubbles use). |
+| **Floating timer** | Text like `⏱ 12:34 today` floats on top of TikTok or Instagram. It has a **transparent background**, so only the numbers show, with a soft dark outline that keeps them readable on any video or photo. | The app is allowed to draw over other apps (the same permission chat bubbles use). |
 | **One combined total** | Time in TikTok *and* Instagram is added into one number. 10 min of TikTok plus 5 min of Instagram shows `15:00`. | Every tracked app's time goes into the same running sum. |
 | **Counts the whole day, even before you installed it** | If you install it at 3 pm, it already shows your time since midnight. | Android keeps a private log of which app was opened and when. The app reads that log from midnight. |
 | **Live, every second** | The seconds tick up while you scroll. | The app checks once a second. |
-| **Colour warnings** | **Dark grey** under 30 min, **orange** from 30 min, **red** from 60 min. | It compares the total with two thresholds. |
+| **Colour warnings** | The numbers are **white** under 30 min, **orange** from 30 min and **red** from 60 min. | It compares the total with two thresholds. |
 | **Drag it anywhere** | Hold the timer and drag it. It stays where you leave it, even after a restart. | The position is saved on the phone. |
 | **Never lost off-screen** | If the timer ends up off the edge (after rotating the phone, for example) it snaps back into view. | Its position is checked against the screen size. |
 | **Hidden everywhere else** | Open any other app, the home screen or the lock screen and the timer disappears. | It's only shown while a tracked app is in front. |
@@ -287,8 +287,8 @@ android {
         applicationId = "com.scrolltimer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 ```
 - `applicationId`: the app's unique ID on the phone.
@@ -1012,19 +1012,20 @@ Why start **at** `lastEventTime` rather than just after it? Several lines can sh
 - Converts the total to whole minutes (60,000 ms = 1 minute) for the colour check, and sets the text, for example `⏱ 12:34 today`.
 
 ```kotlin
+        // The background is transparent, so the warning colour is the text colour.
         val color = when {
-            minutes >= ALARM_MINUTES -> Color.argb(230, 211, 47, 47)
-            minutes >= WARN_MINUTES -> Color.argb(230, 239, 108, 0)
-            else -> Color.argb(200, 20, 20, 20)
+            minutes >= ALARM_MINUTES -> Color.rgb(255, 82, 82)
+            minutes >= WARN_MINUTES -> Color.rgb(255, 152, 0)
+            else -> Color.WHITE
         }
-        (view.background as GradientDrawable).setColor(color)
+        view.setTextColor(color)
         view.visibility = View.VISIBLE
     }
 ```
-- Picks the background colour. `argb(see-through, red, green, blue)`, each 0–255:
-  - 60+ min: **red** (211, 47, 47), about 90% solid.
-  - 30+ min: **orange** (239, 108, 0), about 90% solid.
-  - otherwise: **near-black grey** (20, 20, 20), about 78% solid, so you can slightly see through it.
+- Picks the **text** colour. The timer has no background, so the colour of the numbers is the warning. `rgb(red, green, blue)` mixes a colour from three amounts, each 0–255:
+  - 60+ min: **red** (255, 82, 82), a bright red that's easy to read on dark videos.
+  - 30+ min: **orange** (255, 152, 0).
+  - otherwise: **white**.
 - Then it makes the timer visible.
 
 ```kotlin
@@ -1068,16 +1069,18 @@ Why start **at** `lastEventTime` rather than just after it? Several lines can sh
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
-            background = GradientDrawable().apply { cornerRadius = 50 * dp }
-            elevation = 6 * dp
+            // No background at all: only the text floats over the app. A dark glow around
+            // the letters keeps them readable on light videos and photos too.
+            setBackgroundColor(Color.TRANSPARENT)
+            setShadowLayer(4 * dp, 0f, 0f, Color.BLACK)
         }
 ```
-- Builds the pill-shaped timer:
-  - white bold text, size 16;
+- Builds the timer:
+  - bold text, size 16, starting white (`showOverlay` changes the colour as time goes up);
   - **monospace** font, where every digit is the same width, so the timer doesn't jiggle as numbers change;
-  - some space around the text;
-  - a background with very rounded corners (the pill shape);
-  - a small shadow so it stands out.
+  - some empty space around the text. It's invisible, but it makes the timer easier to grab and drag;
+  - `Color.TRANSPARENT`: **no background**, so you see the video or photo right through and around the numbers;
+  - `setShadowLayer(...)`: a soft **black glow** around each letter, 4 dp wide and centred (the two `0f` mean "not shifted left/right or up/down"). Without it, white numbers would vanish on a white photo; with it, they're readable on any background.
 
 ```kotlin
         val params = WindowManager.LayoutParams(
@@ -1094,11 +1097,11 @@ Why start **at** `lastEventTime` rather than just after it? Several lines can sh
         }
 ```
 - Describes the floating window:
-  - `WRAP_CONTENT` ×2: only as wide and tall as the pill itself. The rest of the screen still reacts to your taps normally.
+  - `WRAP_CONTENT` ×2: only as wide and tall as the timer text (plus its padding). The rest of the screen still reacts to your taps normally.
   - `TYPE_APPLICATION_OVERLAY`: "draw on top of other apps".
   - `FLAG_NOT_FOCUSABLE`: the timer never takes the keyboard or the back button. They keep going to TikTok/Instagram.
   - `FLAG_LAYOUT_IN_SCREEN`: positions are measured from the top-left of the whole screen.
-  - `TRANSLUCENT`: allows the see-through background and round corners.
+  - `TRANSLUCENT`: lets the window be see-through, so the transparent background really shows the app underneath.
   - `gravity = TOP or START`: x and y are measured from the top-left corner.
   - `x`, `y`: the saved position, or 16 dp from the left and 80 dp from the top the first time.
 
@@ -1276,7 +1279,8 @@ All of these are at the top of `TimerService.kt` (section 15.1):
 
 - **Track another app:** add its package name to `TRACKED_PACKAGES`. To find a package name, open the app's Play Store page in a browser; it's the part after `id=` in the address. Also add it to the `<queries>` list in `AndroidManifest.xml` for consistency.
 - **Change the colour thresholds:** edit `WARN_MINUTES` (orange) and `ALARM_MINUTES` (red).
-- **Change the colours:** edit the three `Color.argb(...)` values in `showOverlay` (section 15.6).
+- **Change the colours:** edit the three text colours (`Color.rgb(...)` and `Color.WHITE`) in `showOverlay` (section 15.6).
+- **Bring back a solid background:** in `createOverlay` (section 15.7), replace `Color.TRANSPARENT` with a colour, for example `Color.argb(160, 0, 0, 0)` for a half-see-through black. The first number (0–255) sets how solid it is.
 
 Then rebuild and reinstall.
 
