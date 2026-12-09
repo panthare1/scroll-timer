@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -53,6 +54,7 @@ class TimerService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 1000L
         private const val PREFS = "overlay"
+        private const val HOUR_MS = 3_600_000L
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, TimerService::class.java))
@@ -73,6 +75,7 @@ class TimerService : Service() {
     // Time-tracking state for the current day.
     private var dayStart = 0L
     private var lastEventTime = 0L        // newest usage event already processed
+    private var handledAtLast = 0         // how many events stamped exactly lastEventTime were handled
     private var accumulatedMs = 0L        // finished sessions in tracked apps today
     private var foregroundPkg: String? = null
     private var foregroundSince = 0L
@@ -112,6 +115,16 @@ class TimerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The screen size changes on rotation: keep the timer on screen.
+        val view = overlay ?: return
+        val params = overlayParams ?: return
+        view.post {
+            if (clampPosition(view, params)) runCatching { windowManager.updateViewLayout(view, params) }
+        }
+    }
+
     override fun onDestroy() {
         stopTicking()
         unregisterReceiver(screenReceiver)
@@ -138,13 +151,26 @@ class TimerService : Service() {
         val now = System.currentTimeMillis()
         val today = startOfDay(now)
         if (today != dayStart) newDay(today)
+        // The clock was set backwards: events already handled are now "in the future".
+        if (now + 1000 < lastEventTime) replayToday(today)
 
-        // Read every usage event since the last one we handled.
-        val events = usageStats.queryEvents(lastEventTime + 1, now)
+        // Read every usage event since the last one we handled. The query starts *at*
+        // lastEventTime, not just after it, so an event that shares that millisecond but
+        // was stored late isn't lost. The ones already handled are skipped.
+        val events = usageStats.queryEvents(lastEventTime, now)
         val e = UsageEvents.Event()
+        var skip = handledAtLast
         while (events.getNextEvent(e)) {
+            val t = e.timeStamp
+            if (t < lastEventTime) continue
+            if (t == lastEventTime && skip > 0) { skip--; continue }
             handleEvent(e)
-            if (e.timeStamp > lastEventTime) lastEventTime = e.timeStamp
+            if (t > lastEventTime) {
+                lastEventTime = t
+                handledAtLast = 1
+            } else {
+                handledAtLast++
+            }
         }
 
         val pkg = foregroundPkg
@@ -184,15 +210,25 @@ class TimerService : Service() {
     }
 
     private fun newDay(today: Long) {
-        val firstRun = dayStart == 0L
+        // A normal midnight moves the day start forward by 23-25 hours (DST included).
+        // Anything else (first run, time zone change, clock set to another day) gets a full replay.
+        val step = today - dayStart
+        if (dayStart != 0L && step in 23 * HOUR_MS..25 * HOUR_MS) {
+            // Midnight just passed: keep the open session, it now counts from 00:00.
+            dayStart = today
+            accumulatedMs = 0
+        } else {
+            replayToday(today)
+        }
+    }
+
+    /** Forgets all state and re-reads every usage event since midnight to rebuild today's total. */
+    private fun replayToday(today: Long) {
         dayStart = today
         accumulatedMs = 0
-        if (firstRun) {
-            // Replay everything since midnight to get the time already spent today.
-            lastEventTime = today - 1
-            foregroundPkg = null
-        }
-        // Otherwise midnight just passed: keep the open session, it now counts from 00:00.
+        foregroundPkg = null
+        lastEventTime = today - 1
+        handledAtLast = 0
     }
 
     private fun startOfDay(now: Long): Long = Calendar.getInstance().apply {
@@ -216,6 +252,25 @@ class TimerService : Service() {
         }
         (view.background as GradientDrawable).setColor(color)
         view.visibility = View.VISIBLE
+    }
+
+    /** Screen size in pixels, as the overlay window sees it. */
+    private fun screenSize(): Pair<Int, Int> =
+        if (Build.VERSION.SDK_INT >= 30) {
+            windowManager.currentWindowMetrics.bounds.let { it.width() to it.height() }
+        } else {
+            resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+        }
+
+    /** Moves the overlay back inside the screen if it sticks out. Returns true if it moved. */
+    private fun clampPosition(view: View, params: WindowManager.LayoutParams): Boolean {
+        val (w, h) = screenSize()
+        val x = params.x.coerceIn(0, (w - view.width).coerceAtLeast(0))
+        val y = params.y.coerceIn(0, (h - view.height).coerceAtLeast(0))
+        if (x == params.x && y == params.y) return false
+        params.x = x
+        params.y = y
+        return true
     }
 
     private fun hideOverlay() {
@@ -269,6 +324,7 @@ class TimerService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = startX + (ev.rawX - downX).toInt()
                     params.y = startY + (ev.rawY - downY).toInt()
+                    clampPosition(v, params)
                     windowManager.updateViewLayout(v, params)
                     true
                 }
@@ -279,6 +335,14 @@ class TimerService : Service() {
                     true
                 }
                 else -> false
+            }
+        }
+
+        // Once the timer's real size is known, and whenever it changes (the text gets longer),
+        // pull it back on screen if a saved position left it partly off.
+        view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width > 0 && clampPosition(v, params)) {
+                v.post { runCatching { windowManager.updateViewLayout(v, params) } }
             }
         }
 
